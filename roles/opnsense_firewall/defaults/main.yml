@@ -45,6 +45,12 @@ firewall_private_networks:
   - 172.16.0.0/12
   - 192.168.0.0/16
 firewall_internet_private_zones: []
+
+# Further network aliases, each {name, networks, description}, written like the
+# private-address alias. A zone policy names one with `to_alias` instead of a
+# `to_zone`, to pass a zone to networks outside the site: the home site's for
+# the operator's seats (ADR-0047).
+firewall_aliases: []
 firewall_site_supernet: 10.20.0.0/16
 
 # VLAN definitions — expected from group_vars/all/vlans.yml

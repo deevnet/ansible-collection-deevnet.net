@@ -34,8 +34,19 @@
   ansible.builtin.include_tasks: snapshot_config.yml
   when: firewall_apply | bool
 
-- name: Configure the private-address alias the internet rules negate
+# The private-address alias the internet rules negate, then any inventory
+# declares for its zone policies (firewall_aliases), each before the rules that
+# reference it.
+- name: Configure the network aliases
   ansible.builtin.include_tasks: configure_alias.yml
+  loop: >-
+    {{ [{'name': firewall_private_alias,
+         'networks': firewall_private_networks,
+         'description': 'private address space - internet rules negate this (CHG-0023)'}]
+       + firewall_aliases }}
+  loop_control:
+    loop_var: _fw_alias
+    label: "{{ _fw_alias.name }}"
 
 - name: Configure firewall rules
   ansible.builtin.include_tasks: configure_rules.yml

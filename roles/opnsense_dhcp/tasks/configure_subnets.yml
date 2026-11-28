@@ -9,8 +9,11 @@
 # put back by the next run.
 #
 # Converged fields: pools, description, option_data.routers,
-# option_data.domain_name_servers, option_data.domain_name, and next_server on
-# the subnet that holds the pxe host. Every other field on the subnet (the ones
+# option_data.domain_name_servers, option_data.domain_name, next_server on
+# the subnet that holds the pxe host, and option_data.classless_static_route
+# (option 121) on a VLAN that declares dhcp_classless_routes: a list of
+# prefixes, each sent via the VLAN's gateway. A VLAN that declares none is not
+# given one, and whatever it holds is left alone. Every other field on the subnet (the ones
 # Kea or the GUI fill, and anything set by hand) is neither sent nor compared,
 # and the read-back in Step 4 proves a write left them as they were.
 
@@ -107,6 +110,10 @@
               'domain_name': deevnet_root_domain | default('deevnet.net'),
             },
           } -%}
+      {%- if v.dhcp_classless_routes is defined -%}
+      {%- set _ = w.option_data.update({'classless_static_route':
+            v.dhcp_classless_routes | map('regex_replace', '$', ' - ' ~ v.gateway) | join(', ')}) -%}
+      {%- endif -%}
       {%- if v.subnet in _next_server_want -%}
       {%- set _ = w.update({'next_server': _next_server_want[v.subnet]}) -%}
       {%- endif -%}
