@@ -28,7 +28,9 @@
 # History: CHG-0022 (tenant dev network) and CHG-0023 (internet means
 # internet) were verified with the tenant-dev profile of this script.
 # CHG-0024 (logs :8427, Grafana :3000) and CHG-0025 (downloads :8443) added
-# their tenant-dev checks. CHG-0046 put the same services on 443, by name,
+# their tenant-dev checks. CHG-0102 (the site link to home) added the home
+# gateway: a REACH from DVNTM, a BLOCK from every other profile, both
+# meaningful only while the van is parked at home. CHG-0046 put the same services on 443, by name,
 # behind a service proxy on each host; the old ports are checked until retired.
 
 set -u
@@ -49,6 +51,7 @@ OBS=10.20.25.22            # dv02obs001v01, platform: Grafana, logs, downloads o
 PIS="10.20.30.11 10.20.30.12 10.20.30.13 10.20.30.14"   # dv02rpi001p01-004p01, iot
 WORKLOAD=10.20.130.10      # services.eds, tenant overlay
 EDGE=192.168.8.1           # dv02edg001p01 admin, upstream private space
+HOME_GW=192.168.2.1        # the home network's gateway (ADR-0047): answers only while the van is at home
 
 # --- Profiles ----------------------------------------------------------------
 # One line per check:  kind  target  port  label
@@ -80,7 +83,8 @@ tls mqtt.mobile.deevnet.net 8883
 reach $MSG 8883 broker(iot_backend)
 $(for h in $PIS; do echo "reach $h 22 pi(iot,fails-if-off)"; done)
 reach $WORKLOAD 22 tenant-workload(ADR-0018)
-reach $EDGE 80 edge-router-admin(exempt,CHG-0023)
+reach $EDGE 80 edge-router-admin(own-rule,CHG-0102)
+reach $HOME_GW 443 home-site(ADR-0047,at-home-only)
 block 10.20.31.1 443 router-on-iot_vendor
 block 10.20.40.1 443 router-on-guest
 block 10.20.45.1 443 router-on-tenant_dev
@@ -121,6 +125,7 @@ block $MSG 1883 broker-plaintext(iot_backend)
 reach $WORKLOAD 22 tenant-workload-ssh(ADR-0028)
 $(for h in $PIS; do echo "block $h 22 pi(iot,if-on)"; done)
 block $EDGE 80 edge-router-admin(CHG-0023)
+block $HOME_GW 443 home-site(ADR-0047,at-home-only)
 EOF
   ;;
   DVNTM-IOT) cat <<EOF
@@ -141,6 +146,7 @@ block $OBS 443 observability-https(platform,CHG-0046)
 block $WORKLOAD 22 tenant-workload(ADR-0020)
 block 10.20.10.1 443 router-on-trusted
 block $EDGE 80 edge-router-admin(CHG-0023)
+block $HOME_GW 443 home-site(ADR-0047,at-home-only)
 EOF
   ;;
   DVNTM-IOTV) cat <<EOF
@@ -156,6 +162,7 @@ block $MSG 8883 broker(iot_backend)
 block $WORKLOAD 22 tenant-workload
 $(for h in $PIS; do echo "block $h 22 pi(iot,if-on)"; done)
 block $EDGE 80 edge-router-admin(CHG-0023)
+block $HOME_GW 443 home-site(ADR-0047,at-home-only)
 EOF
   ;;
   DVNTM-GUEST) cat <<EOF
@@ -173,6 +180,7 @@ block $WORKLOAD 22 tenant-workload
 $(for h in $PIS; do echo "block $h 22 pi(iot,if-on)"; done)
 block 10.20.10.1 443 router-on-trusted
 block $EDGE 80 edge-router-admin(CHG-0023)
+block $HOME_GW 443 home-site(ADR-0047,at-home-only)
 EOF
   ;;
   *) return 1 ;;

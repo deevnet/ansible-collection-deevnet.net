@@ -93,6 +93,22 @@ class KeaSubnetDiff(unittest.TestCase):
         self.assertEqual(h.kea_diff(want, have), {})
 
 
+class KeaClasslessRoutes(unittest.TestCase):
+    # option_data.classless_static_route, as the role renders it and as the
+    # router may hold it.
+    WANT = '10.20.0.0/16 - 10.20.10.1, 10.10.0.0/16 - 10.20.10.1, 0.0.0.0/0 - 10.20.10.1'
+
+    def test_spacing_is_not_drift(self):
+        have = {'option_data': {'classless_static_route': '10.20.0.0/16-10.20.10.1,10.10.0.0/16 - 10.20.10.1,0.0.0.0/0 -10.20.10.1'}}
+        self.assertEqual(h.kea_diff({'option_data': {'classless_static_route': self.WANT}}, have), {})
+
+    def test_hand_set_route_is_replaced(self):
+        have = {'option_data': {'classless_static_route': '10.0.0.0/8 - 10.20.10.1'}}
+        self.assertEqual(
+            h.kea_diff({'option_data': {'classless_static_route': self.WANT}}, have),
+            {'option_data': {'classless_static_route': self.WANT}})
+
+
 class KeaSubnetDriftReport(unittest.TestCase):
 
     def test_report_names_field_and_both_values(self):

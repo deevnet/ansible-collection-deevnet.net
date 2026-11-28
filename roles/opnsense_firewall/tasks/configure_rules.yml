@@ -186,6 +186,23 @@
     - deevnet_vlans[item.key].gateway is defined
 
 # Step 3c: Zone policy rules from firewall_zone_policies
+#
+# A policy naming an alias inventory does not declare would contribute no rule,
+# which is a silent hole in the policy (or, once deletion is on, a deletion), so
+# it stops the run instead.
+- name: Assert every to_alias names a declared alias
+  ansible.builtin.assert:
+    that: _fw_undeclared_aliases | length == 0
+    fail_msg: >-
+      firewall_zone_policies names aliases that firewall_aliases does not
+      declare: {{ _fw_undeclared_aliases | join(', ') }}.
+    quiet: true
+  vars:
+    _fw_undeclared_aliases: >-
+      {{ firewall_zone_policies | selectattr('to_alias', 'defined')
+         | map(attribute='to_alias') | unique
+         | reject('in', firewall_aliases | map(attribute='name') | list) | list }}
+
 - name: Build zone policy rules
   ansible.builtin.set_fact:
     desired_rules: "{{ desired_rules + [_policy_rule] }}"
@@ -193,7 +210,13 @@
   vars:
     _from_iface: "{{ zone_to_interface[item.from_zone].identifier | default('') }}"
     _from_subnet: "{{ deevnet_vlans[item.from_zone].subnet | default('') }}"
-    _to_subnet: "{{ deevnet_vlans[item.to_zone].subnet | default('') }}"
+    # `to_alias` names one of firewall_aliases instead of a zone: networks
+    # outside the site, such as the home site's (ADR-0047). The description
+    # names the alias where it would name the zone.
+    _to_subnet: >-
+      {{ item.to_alias if item.to_alias is defined
+         else deevnet_vlans[item.to_zone].subnet | default('') }}
+    _to_name: "{{ item.to_alias | default(item.to_zone | default('')) }}"
     # A zone pair is the usual grain, and then every field comes from the zones.
     # An entry may narrow any of them - one host to one port rather than a whole
     # segment - and must then carry a `name`, because the description is the key
@@ -201,7 +224,7 @@
     # be the same rule.
     _policy_rule:
       description: >-
-        {{ firewall_managed_prefix }} {{ item.from_zone }} -> {{ item.to_zone }}{{
+        {{ firewall_managed_prefix }} {{ item.from_zone }} -> {{ _to_name }}{{
           (': ' ~ item.name) if item.name is defined else '' }}
       interface: "{{ _from_iface }}"
       direction: "in"
@@ -213,10 +236,11 @@
       sequence: "{{ _seq | int }}"
   loop: "{{ firewall_zone_policies }}"
   loop_control:
-    label: "{{ item.from_zone }} -> {{ item.to_zone }}"
+    label: "{{ item.from_zone }} -> {{ item.to_alias | default(item.to_zone | default('')) }}"
   when:
     - item.from_zone in zone_to_interface
-    - item.to_zone in deevnet_vlans
+    - (item.to_alias is defined and item.to_alias in (firewall_aliases | map(attribute='name') | list))
+      or (item.to_zone | default('')) in deevnet_vlans
     - _from_iface | length > 0
     - _from_subnet | length > 0
     - _to_subnet | length > 0
