@@ -46,7 +46,7 @@
   gather_facts: false
   vars:
     omada_url: "https://localhost:8043"
-    omada_marked_version: "6.3.0.45"
+    omada_marked_version: "6.3.0.112"
     omada_ap_host: dv02wap001p01
     radio_apply: false
     radio_2g: {}
@@ -74,7 +74,7 @@
     # --- Preflight --------------------------------------------------------------
 
     - name: Read the controller identity
-      # omada-api: UNDOCUMENTED /api/info tested-on 6.3.0.45
+      # omada-api: UNDOCUMENTED /api/info tested-on 6.3.0.112
       # Unauthenticated; the only source of omadacId before a token exists.
       ansible.builtin.uri:
         url: "{{ omada_url }}/api/info"
@@ -90,7 +90,7 @@
       when: omada_info.json.result.controllerVer != omada_marked_version
 
     - name: Fetch the Open API spec the running controller publishes
-      # omada-api: documented springdoc /v3/api-docs spec 6.3.0.45
+      # omada-api: documented springdoc /v3/api-docs spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_url }}/v3/api-docs/00%20All"
         validate_certs: false
@@ -133,7 +133,7 @@
         quiet: true
 
     - name: Get an access token with the client credentials
-      # omada-api: documented authorize/token (TP-Link Open API guide; not in the served spec) spec 6.3.0.45
+      # omada-api: documented authorize/token (TP-Link Open API guide; not in the served spec) spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_url }}/openapi/authorize/token?grant_type=client_credentials"
         method: POST
@@ -155,7 +155,7 @@
       no_log: true
 
     - name: List sites
-      # omada-api: documented getSiteList spec 6.3.0.45
+      # omada-api: documented getSiteList spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_api }}/sites?page=1&pageSize=100"
         headers: "{{ omada_hdr }}"
@@ -173,7 +173,7 @@
     # --- Read -------------------------------------------------------------------
 
     - name: Read the AP's radio config
-      # omada-api: documented getRadiosConfig spec 6.3.0.45
+      # omada-api: documented getRadiosConfig spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_ap }}/radio-config"
         headers: "{{ omada_hdr }}"
@@ -195,7 +195,7 @@
              or (radio_5g and _cur.radioSetting5g | combine(_radio_5g) != _cur.radioSetting5g) }}
       block:
         - name: Patch the radio config
-          # omada-api: documented modifyRadiosConfig spec 6.3.0.45
+          # omada-api: documented modifyRadiosConfig spec 6.3.0.112
           ansible.builtin.uri:
             url: "{{ omada_ap }}/radio-config"
             method: PATCH
@@ -216,7 +216,7 @@
         # Its own register: a skipped task still overwrites what it registers,
         # which would lose radio_config in read mode.
         - name: Read the radio config back
-          # omada-api: documented getRadiosConfig spec 6.3.0.45
+          # omada-api: documented getRadiosConfig spec 6.3.0.112
           ansible.builtin.uri:
             url: "{{ omada_ap }}/radio-config"
             headers: "{{ omada_hdr }}"
@@ -239,7 +239,7 @@
     # --- Live state ---------------------------------------------------------------
 
     - name: Read the radios' live state
-      # omada-api: documented getRadiosDetail spec 6.3.0.45
+      # omada-api: documented getRadiosDetail spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_ap }}/radios"
         headers: "{{ omada_hdr }}"
@@ -248,7 +248,7 @@
       failed_when: radio_detail.json.errorCode != 0
 
     - name: Read the client as the AP sees it
-      # omada-api: documented getClientDetail spec 6.3.0.45
+      # omada-api: documented getClientDetail spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_site }}/clients/{{ radio_client_mac | upper | replace(':', '-') }}"
         headers: "{{ omada_hdr }}"

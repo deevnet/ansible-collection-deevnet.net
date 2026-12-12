@@ -150,14 +150,14 @@
       become: true
 
     - name: Read the controller identity
-      # omada-api: UNDOCUMENTED /api/info tested-on 6.3.0.45
+      # omada-api: UNDOCUMENTED /api/info tested-on 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_url }}/api/info"
         validate_certs: "{{ site_verify_omada | default(false) }}"
       register: _omada_backup_info
 
     - name: Get an access token with the client credentials
-      # omada-api: documented authorize/token (TP-Link Open API guide; not in the served spec) spec 6.3.0.45
+      # omada-api: documented authorize/token (TP-Link Open API guide; not in the served spec) spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_url }}/openapi/authorize/token?grant_type=client_credentials"
         method: POST
@@ -179,7 +179,7 @@
       no_log: true
 
     - name: Ask the controller to back up to this host
-      # omada-api: documented backupToFileServer spec 6.3.0.45
+      # omada-api: documented backupToFileServer spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ _omada_backup_api }}/maintenance/backup/file-server"
         method: POST
@@ -220,7 +220,7 @@
         seconds: 3
 
     - name: Wait for the controller to finish
-      # omada-api: documented getBackupResult spec 6.3.0.45
+      # omada-api: documented getBackupResult spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ _omada_backup_api }}/maintenance/backup/result"
         headers: "{{ _omada_backup_hdr }}"
