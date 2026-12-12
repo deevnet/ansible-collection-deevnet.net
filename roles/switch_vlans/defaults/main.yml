@@ -32,6 +32,11 @@ switch_management: standalone
 # inventory. Never set this in inventory; it is a per-run flag.
 switch_vlans_break_glass: false
 
+# DNS server, as an address. Declared per switch in host_vars; left unset, the
+# role does not touch it. The switch needs one only for names, which today means
+# nothing it is configured with (CHG-0009, 2026-12-12).
+switch_dns_server: null
+
 # Native VLAN for trunk ports (blackhole — unrouted, drops untagged frames)
 switch_trunk_native_vlan: 999
 
