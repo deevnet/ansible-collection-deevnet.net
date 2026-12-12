@@ -1,5 +1,5 @@
 .PHONY: help default deps deps-force build check install-dev install-user rebuild publish \
-        dns dhcp switch opnsense proxmox-net wireless \
+        dns dhcp switch opnsense proxmox-net wireless omada-switch \
         backup-router backup-wireless seal-backups \
         preflight postcheck \
         migration-opnsense-vlans migration-switch-vlans migration-switch-trunk \
@@ -233,6 +233,15 @@ seal-backups:
 wireless: deps install-dev
 	@ANSIBLE_COLLECTIONS_PATH="$(PROJECT_COLLECTIONS_PATH):$(USER_COLLECTIONS_PATH)" \
 	  ansible-playbook playbooks/omada-wireless.yml $(STAGE_ARG) \
+	  $(if $(APPLY),-e omada_apply=true,) $(if $(ADOPT),-e omada_apply=true -e omada_adopt=true,); \
+	  $(SEAL_AFTER)
+
+# The access switch through the controller (CHG-0009). Plan by default; APPLY=1
+# creates the networks (and sets the ports once the switch is connected); ADOPT=1
+# also adopts it when it is pending.
+omada-switch: deps install-dev
+	@ANSIBLE_COLLECTIONS_PATH="$(PROJECT_COLLECTIONS_PATH):$(USER_COLLECTIONS_PATH)" \
+	  ansible-playbook playbooks/omada-switch.yml $(STAGE_ARG) \
 	  $(if $(APPLY),-e omada_apply=true,) $(if $(ADOPT),-e omada_apply=true -e omada_adopt=true,); \
 	  $(SEAL_AFTER)
 

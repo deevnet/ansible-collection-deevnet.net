@@ -1,0 +1,654 @@
+---
+# The access switch from inventory, through the Omada Open API (ADR-0009, CHG-0009)
+#
+# Inventory is the only declaration (ADR-0009 section 6); the controller applies it:
+#
+#   networks  one LAN network per deevnet_vlans segment, every one of them, 99
+#             and 999 included, matched on VLAN id - so the networks made by
+#             earlier tooling are recognised, whatever they are called. VLAN only.
+#   adoption  in place, through the switch's Inform URL, which the operator sets
+#             by hand on the switch. The play adopts it once it is pending, with
+#             its standalone login (vault_switch_user / _password).
+#   ports     each port in switch_ports: its native network, and its tagged
+#             networks as Custom, tagged = allowed minus native (a port cannot
+#             list its native VLAN as tagged). Spanning tree and loopback
+#             detection are stated off, as the CLI-configured switch runs.
+#             The uplink is applied first: adoption does not keep it, and it is
+#             what routes every segment.
+#   the name  the switch is named after its inventory host.
+#
+# Modes:
+#
+#   plan (default)   No writes. Checks every endpoint against the spec the RUNNING
+#                    controller publishes, builds the desired state from inventory,
+#                    and reads the controller: the networks apply would create, the
+#                    switch's state (not seen, pending, connected), whether the
+#                    site's Device Account is recorded in the vault, and - once the
+#                    switch is connected - every port that differs from inventory.
+#   apply            -e omada_apply=true. Creates the missing networks. If the
+#                    switch is connected, also names it, checks its management
+#                    interface, sets the ports that differ, re-reads and verifies,
+#                    and checks reachability. Before adoption this touches only the
+#                    controller (CHG-0009 Step 1).
+#   adopt            -e omada_apply=true -e omada_adopt=true. Also adopts the switch
+#                    when it is pending, and waits for it to connect (CHG-0009 Step 3).
+#
+# Guards (ADR-0009 section 7, after INC-0001):
+#   - an empty desired set is refused, and so is a port naming a VLAN that
+#     deevnet_vlans does not declare;
+#   - nothing is ever deleted: networks and ports inventory does not declare are
+#     reported and left in place;
+#   - the controller's own path is protected: exactly one uplink, which must
+#     carry the management VLAN tagged, and every port of a host on that path
+#     (omada_switch_path_hosts) must keep the management VLAN native;
+#   - after adoption, nothing is written to a port unless the switch's management
+#     interface is the management VLAN at the switch's inventory address;
+#   - reachability is checked after every port apply: every host that answered
+#     before must answer after.
+#
+# Needs, in the vault:
+#   group_vars/network_controllers: vault_omada_openapi_client_id / _secret
+#   group_vars/switches:            vault_switch_user / _password, only for
+#                                   -e omada_adopt=true. After adoption the
+#                                   switch's login is the site's Device Account,
+#                                   so record that here for break-glass
+#                                   (switch_vlans); the plan says when they differ.
+#
+# API markers (ADR-0009). On a controller upgrade:  grep -rn "omada-api: UNDOCUMENTED"
+#
+# Usage:
+#   ansible-playbook playbooks/omada-switch.yml
+#   ansible-playbook playbooks/omada-switch.yml -e omada_apply=true
+#   ansible-playbook playbooks/omada-switch.yml -e omada_apply=true -e omada_adopt=true
+
+- name: The access switch from inventory, through the Omada Open API
+  hosts: network_controllers
+  gather_facts: false
+  vars:
+    omada_url: "https://localhost:8043"
+    omada_apply: false
+    omada_adopt: false
+    omada_marked_version: "6.3.0.112"
+    omada_switch_host: dv02acc001p01
+    omada_adopt_timeout: 600                  # seconds to wait for the switch to connect
+    omada_mgmt_segment: management
+
+    # Hosts on the controller's own path: their switch ports must keep the
+    # management VLAN native, whatever inventory is edited to say. The Builder
+    # runs the automation; dv02hyp001p01 carries the controller's VM.
+    omada_switch_path_hosts: [dv00bld001p01, dv02hyp001p01]
+
+    # Checked before and after the ports are set, by TCP connect: the core
+    # router does not answer ping on its management address. Every one that
+    # answered before must answer after.
+    omada_switch_reach:
+      - {host: dv02cor002p01, port: 53}
+      - {host: dv00bld001p01, port: 22}
+      - {host: dv02hyp001p01, port: 22}
+      - {host: dv02hyp002p02, port: 22}
+      - {host: dv02hyp003p01, port: 22}
+      - {host: dv02hyp004p01, port: 22}
+      - {host: dv02wap001p01, port: 443}
+      - {host: dv02msg001v01, port: 22}
+
+    omada_endpoints:
+      - {method: get, path: "/openapi/v1/{omadacId}/sites"}
+      - {method: get, path: "/openapi/v1/{omadacId}/sites/{siteId}/lan-networks"}
+      - {method: post, path: "/openapi/v1/{omadacId}/sites/{siteId}/lan-networks"}
+      - {method: get, path: "/openapi/v1/{omadacId}/sites/{siteId}/devices"}
+      - {method: get, path: "/openapi/v1/{omadacId}/sites/{siteId}/device-account"}
+      - {method: post, path: "/openapi/v1/{omadacId}/sites/{siteId}/devices/{deviceMac}/start-adopt"}
+      - {method: get, path: "/openapi/v1/{omadacId}/sites/{siteId}/switches/{switchMac}"}
+      - {method: patch, path: "/openapi/v1/{omadacId}/sites/{siteId}/switches/{switchMac}/general-config"}
+      - {method: get, path: "/openapi/v1/{omadacId}/sites/{siteId}/switches/{switchMac}/networks"}
+      - {method: get, path: "/openapi/v1/{omadacId}/sites/{siteId}/switches/{switchMac}/networks-detail"}
+      - {method: patch, path: "/openapi/v1/{omadacId}/sites/{siteId}/switches/{switchMac}/ports/{port}"}
+
+  tasks:
+    # --- Preflight --------------------------------------------------------------
+
+    - name: Read the controller identity
+      # omada-api: UNDOCUMENTED /api/info tested-on 6.3.0.112
+      # Unauthenticated; the only source of omadacId before a token exists.
+      ansible.builtin.uri:
+        url: "{{ omada_url }}/api/info"
+        validate_certs: "{{ site_verify_omada | default(false) }}"
+      register: omada_info
+
+    - name: Note when the controller is not the version the markers were checked on
+      ansible.builtin.debug:
+        msg: >-
+          Controller is {{ omada_info.json.result.controllerVer }}; this play's markers were
+          checked on {{ omada_marked_version }}. The endpoint check protects the documented
+          calls; re-test the UNDOCUMENTED one by hand.
+      when: omada_info.json.result.controllerVer != omada_marked_version
+
+    - name: Fetch the Open API spec the running controller publishes
+      # omada-api: documented springdoc /v3/api-docs spec 6.3.0.112
+      ansible.builtin.uri:
+        url: "{{ omada_url }}/v3/api-docs/00%20All"
+        validate_certs: "{{ site_verify_omada | default(false) }}"
+        timeout: 120
+      register: omada_spec
+      no_log: true          # five megabytes of spec; the check below says what matters
+
+    - name: Refuse to run if an endpoint this play uses is not documented here
+      ansible.builtin.assert:
+        that:
+          - item.path in omada_spec.json.paths
+          - item.method in omada_spec.json.paths[item.path]
+        fail_msg: >-
+          {{ item.method | upper }} {{ item.path }} is not in the spec published by controller
+          {{ omada_info.json.result.controllerVer }}.
+        quiet: true
+      loop: "{{ omada_endpoints }}"
+      loop_control:
+        label: "{{ item.method | upper }} {{ item.path }}"
+
+    - name: Drop the spec from memory
+      ansible.builtin.set_fact:
+        omada_spec: {}
+
+    # --- Desired state, from inventory only ---------------------------------------
+
+    - name: Derive the switch, its networks and its ports from inventory
+      vars:
+        _sw: "{{ hostvars[omada_switch_host] }}"
+        _all_vlans: "{{ deevnet_vlans | dict2items | map(attribute='value.vlan_id') | map('int') | list }}"
+        # One expression, emitted as JSON: this collection does not run native
+        # Jinja, and a list of dicts built inline would come back as a string.
+        _ports_json: >-
+          {%- set out = [] -%}
+          {%- for p in _sw.switch_ports.trunk | default([]) -%}
+            {%- set n = p.native_vlan | int -%}
+            {%- set allowed = (p.allowed_vlans if p.allowed_vlans is defined else _all_vlans) | map('int') | list -%}
+            {%- set _ = out.append({'port': p.interface | regex_search('[0-9]+$') | int,
+                                    'interface': p.interface,
+                                    'description': p.description | default(''),
+                                    'native': n,
+                                    'tagged': allowed | reject('equalto', n) | sort | list,
+                                    'uplink': (p.description | default('')) is match('uplink')}) -%}
+          {%- endfor -%}
+          {%- for p in _sw.switch_ports.access | default([]) -%}
+            {%- set _ = out.append({'port': p.interface | regex_search('[0-9]+$') | int,
+                                    'interface': p.interface,
+                                    'description': p.description | default(''),
+                                    'native': p.vlan_id | int,
+                                    'tagged': [],
+                                    'uplink': false}) -%}
+          {%- endfor -%}
+          {{ out | to_json }}
+      ansible.builtin.set_fact:
+        omada_vlans_wanted: "{{ deevnet_vlans | dict2items | list }}"
+        omada_all_vlans: "{{ _all_vlans }}"
+        omada_mgmt_vlan: "{{ deevnet_vlans[omada_mgmt_segment].vlan_id | int }}"
+        omada_switch:
+          name: "{{ omada_switch_host }}"
+          mac: "{{ _sw.infrastructure.interfaces.eth0.mac | upper | replace(':', '-') }}"
+          ip: "{{ _sw.env.interfaces.eth0.ip }}"
+        # Uplink first: it is what routes every segment, and adoption drops it.
+        omada_ports_wanted: >-
+          {{ (_ports_json | from_json | selectattr('uplink') | list)
+             + (_ports_json | from_json | rejectattr('uplink') | list) }}
+
+    - name: Refuse an empty or inconsistent desired set, or one that cuts the controller's path
+      vars:
+        _uplinks: "{{ omada_ports_wanted | selectattr('uplink') | list }}"
+        _used: "{{ (omada_ports_wanted | map(attribute='native') | list) + (omada_ports_wanted | map(attribute='tagged') | flatten) }}"
+        _path_ports: >-
+          {{ omada_ports_wanted | selectattr('description', 'search', omada_switch_path_hosts | join('|')) | list }}
+      ansible.builtin.assert:
+        that:
+          - omada_vlans_wanted | length > 0
+          - omada_ports_wanted | length > 0
+          # Every port named once: a port listed twice would be set twice, the
+          # second silently winning.
+          - omada_ports_wanted | map(attribute='port') | unique | list | length == omada_ports_wanted | length
+          - _used | reject('in', omada_all_vlans) | list | length == 0
+          - _uplinks | length == 1
+          - omada_mgmt_vlan | int in _uplinks[0].tagged
+          - _path_ports | length == omada_switch_path_hosts | length
+          - _path_ports | rejectattr('native', 'equalto', omada_mgmt_vlan | int) | list | length == 0
+        fail_msg: >-
+          Refusing to reconcile. Either deevnet_vlans or {{ omada_switch_host }}'s switch_ports is
+          empty; or a port is listed twice; or a port names a VLAN deevnet_vlans does not declare
+          ({{ _used | reject('in', omada_all_vlans) | unique | list }}); or there is not exactly one
+          uplink (a trunk whose description starts "uplink"), carrying VLAN {{ omada_mgmt_vlan }}
+          tagged; or a port of {{ omada_switch_path_hosts }} is missing or does not keep
+          VLAN {{ omada_mgmt_vlan }} native. An empty or partial desired set is a failure, not a
+          converged state (INC-0001); the controller's own path is not changed by inventory alone
+          (ADR-0009 section 7).
+        quiet: true
+
+    - name: Show the desired state
+      ansible.builtin.debug:
+        msg:
+          controller: "{{ omada_info.json.result.controllerVer }}"
+          mode: "{{ ('apply' ~ (' + adopt' if omada_adopt | bool else '')) if omada_apply | bool else 'plan (no writes)' }}"
+          switch: "{{ omada_switch }}"
+          networks: "{{ omada_vlans_wanted | map(attribute='value.vlan_id') | list }}"
+          ports_in_apply_order: >-
+            {%- set out = [] -%}
+            {%- for p in omada_ports_wanted -%}
+              {%- set _ = out.append(p.interface ~ ': native ' ~ p.native ~ ', tagged ' ~ (p.tagged | join(',') or 'none') ~ ' (' ~ p.description ~ ')') -%}
+            {%- endfor -%}
+            {{ out }}
+
+    # --- Current state (needs the Open API client) --------------------------------
+
+    - name: Stop here in plan mode when there is no Open API client yet
+      ansible.builtin.meta: end_play
+      when:
+        - vault_omada_openapi_client_id is not defined or vault_omada_openapi_client_secret is not defined
+        - not omada_apply | bool
+
+    - name: Refuse to apply without the Open API client
+      ansible.builtin.assert:
+        that:
+          - vault_omada_openapi_client_id is defined
+          - vault_omada_openapi_client_secret is defined
+        fail_msg: >-
+          No Open API client in the vault. The Owner creates one in the controller (Global View >
+          Settings > Platform Integration > Open API); store it as vault_omada_openapi_client_id /
+          vault_omada_openapi_client_secret in group_vars/network_controllers/vault.yml.
+        quiet: true
+
+    - name: Get an access token with the client credentials
+      # omada-api: documented authorize/token (TP-Link Open API guide; not in the served spec) spec 6.3.0.112
+      ansible.builtin.uri:
+        url: "{{ omada_url }}/openapi/authorize/token?grant_type=client_credentials"
+        method: POST
+        body_format: json
+        body:
+          omadacId: "{{ omada_info.json.result.omadacId }}"
+          client_id: "{{ vault_omada_openapi_client_id }}"
+          client_secret: "{{ vault_omada_openapi_client_secret }}"
+        validate_certs: "{{ site_verify_omada | default(false) }}"
+      register: omada_token
+      failed_when: omada_token.json.errorCode | default(-1) != 0
+      no_log: true
+
+    - name: Set the API base and header
+      ansible.builtin.set_fact:
+        omada_api: "{{ omada_url }}/openapi/v1/{{ omada_info.json.result.omadacId }}"
+        omada_hdr:
+          Authorization: "AccessToken={{ omada_token.json.result.accessToken }}"
+      no_log: true
+
+    - name: List sites
+      # omada-api: documented getSiteList spec 6.3.0.112
+      ansible.builtin.uri:
+        url: "{{ omada_api }}/sites?page=1&pageSize=100"
+        headers: "{{ omada_hdr }}"
+        validate_certs: "{{ site_verify_omada | default(false) }}"
+      register: omada_sites
+      failed_when: omada_sites.json.errorCode != 0 or omada_sites.json.result.data | length != 1
+
+    - name: Remember the site
+      ansible.builtin.set_fact:
+        omada_site: "{{ omada_api }}/sites/{{ omada_sites.json.result.data[0].siteId }}"
+
+    - name: Read networks and devices
+      # omada-api: documented getLanNetworkList, getSiteDeviceList spec 6.3.0.112
+      ansible.builtin.uri:
+        url: "{{ omada_site }}/{{ item }}"
+        headers: "{{ omada_hdr }}"
+        validate_certs: "{{ site_verify_omada | default(false) }}"
+      loop:
+        - "lan-networks?page=1&pageSize=100"
+        - "devices?page=1&pageSize=100"
+      register: omada_read
+      failed_when: omada_read.json.errorCode | default(-1) != 0
+
+    # The Device Account replaces the switch's own login when it is adopted, so
+    # it becomes the credential switch_vlans needs for break-glass. Compared with
+    # the vault, never shown: no_log on everything that holds it.
+    - name: Read the site's Device Account
+      # omada-api: documented getSiteDeviceAccountSetting spec 6.3.0.112
+      ansible.builtin.uri:
+        url: "{{ omada_site }}/device-account"
+        headers: "{{ omada_hdr }}"
+        validate_certs: "{{ site_verify_omada | default(false) }}"
+      register: omada_devacct
+      failed_when: omada_devacct.json.errorCode | default(-1) != 0
+      no_log: true
+
+    - name: Compare the Device Account with the switch's vault login
+      vars:
+        _acct: "{{ omada_devacct.json.result | default({}) }}"
+        _vault_user: "{{ hostvars[omada_switch_host].vault_switch_user | default('') }}"
+        _vault_pw: "{{ hostvars[omada_switch_host].vault_switch_password | default('') }}"
+      ansible.builtin.set_fact:
+        omada_devacct_state: >-
+          {{ 'the controller holds none'
+               if (_acct.username | default('') | length) == 0 else
+             'recorded: the switches vault login is the Device Account'
+               if (_acct.username == _vault_user and _acct.password | default('') == _vault_pw) else
+             'NOT recorded: the switches vault login differs from the Device Account. Before adoption keep the standalone login, which adopts the switch; after, the Device Account is the break-glass login, so record it in group_vars/switches/vault.yml then' }}
+      no_log: true
+
+    - name: Compare the controller with inventory
+      vars:
+        _have_vlans: "{{ omada_read.results[0].json.result.data | selectattr('vlan', 'defined') | map(attribute='vlan') | map('int') | list }}"
+      ansible.builtin.set_fact:
+        omada_networks: "{{ omada_read.results[0].json.result.data }}"
+        omada_networks_missing: "{{ omada_vlans_wanted | rejectattr('value.vlan_id', 'in', _have_vlans) | list }}"
+        omada_networks_undeclared: >-
+          {{ omada_read.results[0].json.result.data | selectattr('vlan', 'defined')
+             | rejectattr('vlan', 'in', omada_all_vlans) | map(attribute='name') | list }}
+        omada_switch_device: "{{ omada_read.results[1].json.result.data | selectattr('mac', 'equalto', omada_switch.mac) | first | default({}) }}"
+
+    - name: Read the switch's ports and their networks, once it is connected
+      when: omada_switch_device.status | default(-1) == 1
+      block:
+        - name: Read the switch, its management interface and its port networks
+          # omada-api: documented getSwitchInfo, listSwitchNetworks, getGridPortAndLagNetworksDetail spec 6.3.0.112
+          ansible.builtin.uri:
+            url: "{{ omada_site }}/switches/{{ omada_switch.mac }}{{ item }}"
+            headers: "{{ omada_hdr }}"
+            validate_certs: "{{ site_verify_omada | default(false) }}"
+          loop:
+            - ""
+            - "/networks?page=1&pageSize=100"
+            - "/networks-detail?page=1&pageSize=100"
+          register: omada_sw_read
+          failed_when: omada_sw_read.json.errorCode | default(-1) != 0
+
+        - name: Derive each port's native and tagged VLANs as the controller holds them
+          vars:
+            _detail: "{{ omada_sw_read.results[2].json.result.data }}"
+            _have_json: >-
+              {%- set out = {} -%}
+              {%- for n in _detail -%}
+                {%- set i = n.portLagNetworkInfo | default({}) -%}
+                {%- for p in i.nativePorts | default([]) -%}
+                  {%- set _ = out.update({p | string: (out.get(p | string, {'native': none, 'tagged': []}) | combine({'native': n.vlan | int}))}) -%}
+                {%- endfor -%}
+                {%- for p in i.tagPorts | default([]) -%}
+                  {%- set cur = out.get(p | string, {'native': none, 'tagged': []}) -%}
+                  {%- set _ = out.update({p | string: cur | combine({'tagged': (cur.tagged + [n.vlan | int]) | sort})}) -%}
+                {%- endfor -%}
+              {%- endfor -%}
+              {{ out | to_json }}
+          ansible.builtin.set_fact:
+            omada_switch_info: "{{ omada_sw_read.results[0].json.result }}"
+            omada_switch_mgmt: >-
+              {{ omada_sw_read.results[1].json.result.data | selectattr('mvlan', 'defined')
+                 | selectattr('mvlan') | first | default({}) }}
+            omada_ports_have: "{{ _have_json | from_json }}"
+
+        - name: Find the ports that differ from inventory, in apply order
+          vars:
+            _have: "{{ omada_ports_have[item.port | string] | default({'native': none, 'tagged': []}) }}"
+          ansible.builtin.set_fact:
+            omada_ports_to_set: "{{ omada_ports_to_set | default([]) + [item] }}"
+          loop: "{{ omada_ports_wanted }}"
+          loop_control:
+            label: "{{ item.interface }}"
+          when: >-
+            (_have.native | default(none)) != item.native
+            or (_have.tagged | default([]) | map('int') | sort | list) != item.tagged
+
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          networks_to_create: "{{ omada_networks_missing | map(attribute='value.vlan_id') | list }}"
+          networks_not_in_inventory_left_in_place: "{{ omada_networks_undeclared }}"
+          device_account: "{{ omada_devacct_state }}"
+          switch: >-
+            {{ omada_switch.mac }}:
+            {{ {0: 'disconnected', 1: 'connected', 2: 'pending', 3: 'heartbeat missed', 4: 'isolated'}[omada_switch_device.status]
+               if omada_switch_device else 'not seen by the controller (its Inform URL is not set yet)' }}
+          management_interface: >-
+            {{ ('VLAN ' ~ omada_switch_mgmt.vlan ~ ' at ' ~ (omada_switch_mgmt.ip | default({})).ip | default('?'))
+               if (omada_switch_mgmt | default({})) else 'read once the switch is connected' }}
+          ports_to_set: >-
+            {{ (omada_ports_to_set | default([]) | map(attribute='interface') | list)
+               if omada_switch_device.status | default(-1) == 1 else 'read once the switch is connected' }}
+          ports_not_in_inventory_left_in_place: >-
+            {{ (omada_switch_info.portList | default([]) | map(attribute='port')
+                | reject('in', omada_ports_wanted | map(attribute='port') | list) | list)
+               if omada_switch_device.status | default(-1) == 1 else 'read once the switch is connected' }}
+
+    # --- Apply --------------------------------------------------------------------
+
+    - name: Apply
+      when: omada_apply | bool
+      block:
+        - name: Create the missing networks, VLAN only
+          # omada-api: documented createLanNetwork spec 6.3.0.112
+          ansible.builtin.uri:
+            url: "{{ omada_site }}/lan-networks"
+            method: POST
+            headers: "{{ omada_hdr }}"
+            body_format: json
+            body: "{{ {'name': item.key, 'purpose': 0, 'vlan': item.value.vlan_id | int, 'igmpSnoopEnable': false} }}"
+            validate_certs: "{{ site_verify_omada | default(false) }}"
+          loop: "{{ omada_networks_missing }}"
+          loop_control:
+            label: "VLAN {{ item.value.vlan_id }} ({{ item.key }})"
+          register: omada_net_created
+          failed_when: omada_net_created.json.errorCode | default(-1) != 0
+
+        - name: Re-read the networks, to resolve each VLAN's network id
+          # omada-api: documented getLanNetworkList spec 6.3.0.112
+          ansible.builtin.uri:
+            url: "{{ omada_site }}/lan-networks?page=1&pageSize=100"
+            headers: "{{ omada_hdr }}"
+            validate_certs: "{{ site_verify_omada | default(false) }}"
+          register: omada_networks_now
+          failed_when: >-
+            omada_networks_now.json.errorCode != 0 or
+            (omada_all_vlans | reject('in', omada_networks_now.json.result.data | selectattr('vlan', 'defined')
+               | map(attribute='vlan') | map('int') | list) | list | length) > 0
+
+        - name: Adopt the switch if it is pending
+          when:
+            - omada_adopt | bool
+            - omada_switch_device.status | default(-1) == 2
+          block:
+            - name: Start adopting the switch with its standalone login
+              # omada-api: documented adoptDevice spec 6.3.0.112
+              ansible.builtin.uri:
+                url: "{{ omada_site }}/devices/{{ omada_switch.mac }}/start-adopt"
+                method: POST
+                headers: "{{ omada_hdr }}"
+                body_format: json
+                body:
+                  username: "{{ hostvars[omada_switch_host].vault_switch_user }}"
+                  password: "{{ hostvars[omada_switch_host].vault_switch_password }}"
+                validate_certs: "{{ site_verify_omada | default(false) }}"
+              register: omada_adopt_started
+              failed_when: omada_adopt_started.json.errorCode | default(-1) != 0
+              no_log: true
+
+            - name: Wait for the switch to connect
+              # omada-api: documented getSiteDeviceList spec 6.3.0.112
+              ansible.builtin.uri:
+                url: "{{ omada_site }}/devices?page=1&pageSize=100"
+                headers: "{{ omada_hdr }}"
+                validate_certs: "{{ site_verify_omada | default(false) }}"
+              register: omada_devices_now
+              until: >-
+                (omada_devices_now.json.result.data | selectattr('mac', 'equalto', omada_switch.mac)
+                 | map(attribute='status') | first | default(-1)) == 1
+              retries: "{{ (omada_adopt_timeout | int / 10) | int }}"
+              delay: 10
+
+            - name: Read the switch as adopted
+              # omada-api: documented getSwitchInfo, listSwitchNetworks, getGridPortAndLagNetworksDetail spec 6.3.0.112
+              ansible.builtin.uri:
+                url: "{{ omada_site }}/switches/{{ omada_switch.mac }}{{ item }}"
+                headers: "{{ omada_hdr }}"
+                validate_certs: "{{ site_verify_omada | default(false) }}"
+              loop:
+                - ""
+                - "/networks?page=1&pageSize=100"
+                - "/networks-detail?page=1&pageSize=100"
+              register: omada_sw_read
+              failed_when: omada_sw_read.json.errorCode | default(-1) != 0
+
+            # Adoption keeps only some ports' settings (CHG-0009 research), so
+            # every declared port is set after an adoption, not only those that
+            # differ: what the controller reports in the first minutes after
+            # adopting is not yet a settled view of the switch.
+            - name: Set every declared port after adoption
+              ansible.builtin.set_fact:
+                omada_switch_device: "{{ omada_devices_now.json.result.data | selectattr('mac', 'equalto', omada_switch.mac) | first }}"
+                omada_switch_info: "{{ omada_sw_read.results[0].json.result }}"
+                omada_switch_mgmt: >-
+                  {{ omada_sw_read.results[1].json.result.data | selectattr('mvlan', 'defined')
+                     | selectattr('mvlan') | first | default({}) }}
+                omada_ports_to_set: "{{ omada_ports_wanted }}"
+
+        - name: Set the switch from inventory, once it is connected
+          when: omada_switch_device.status | default(-1) == 1
+          block:
+            - name: Stop unless the management interface is VLAN {{ omada_mgmt_vlan }} at the inventory address
+              ansible.builtin.assert:
+                that:
+                  - (omada_switch_mgmt.vlan | default(0) | int) == omada_mgmt_vlan | int
+                  - (omada_switch_mgmt.ip | default({})).ip | default('') == omada_switch.ip
+                fail_msg: >-
+                  The switch's management interface is
+                  {{ omada_switch_mgmt.vlan | default('unknown') }} at
+                  {{ (omada_switch_mgmt.ip | default({})).ip | default('unknown') }}, not VLAN
+                  {{ omada_mgmt_vlan }} at {{ omada_switch.ip }}. No port has been written. Fix the
+                  management interface in the controller (the switch's Config > VLAN Interface)
+                  before setting ports, or the switch may be cut off from the controller.
+                quiet: true
+
+            - name: Note who answers before the ports are set
+              ansible.builtin.wait_for:
+                host: "{{ hostvars[item.host].env.interfaces.eth0.ip }}"
+                port: "{{ item.port }}"
+                timeout: 5
+              loop: "{{ omada_switch_reach }}"
+              loop_control:
+                label: "{{ item.host }}:{{ item.port }}"
+              register: omada_reach_before
+              # Not failed_when: false, which would clear the very flag that
+              # says who did not answer. A host already down is not held to it.
+              ignore_errors: true
+              when: (omada_ports_to_set | default([]) | length) > 0
+
+            - name: Name the switch after its inventory host
+              # omada-api: documented modifyGeneralConfig spec 6.3.0.112
+              ansible.builtin.uri:
+                url: "{{ omada_site }}/switches/{{ omada_switch.mac }}/general-config"
+                method: PATCH
+                headers: "{{ omada_hdr }}"
+                body_format: json
+                body: {name: "{{ omada_switch.name }}"}
+                validate_certs: "{{ site_verify_omada | default(false) }}"
+              register: omada_sw_named
+              failed_when: omada_sw_named.json.errorCode | default(-1) != 0
+              when: omada_switch_device.name | default('') != omada_switch.name
+
+            # One port at a time, uplink first. profileId is required when a
+            # single port is modified; the port keeps its profile, and the two
+            # override flags make its VLANs and settings its own (custom), which
+            # is how per-port VLANs are set on 6.3 (ADR-0009 section 6).
+            - name: Set each port's native and tagged networks
+              # omada-api: documented modifySwitchPort spec 6.3.0.112
+              vars:
+                _nets: "{{ omada_networks_now.json.result.data | selectattr('vlan', 'defined') | list }}"
+                _native_id: "{{ (_nets | selectattr('vlan', 'equalto', item.native) | first).id }}"
+                _tag_ids: "{{ _nets | selectattr('vlan', 'in', item.tagged) | map(attribute='id') | list }}"
+                _profile: "{{ (omada_switch_info.portList | selectattr('port', 'equalto', item.port) | first).profileId }}"
+              ansible.builtin.uri:
+                url: "{{ omada_site }}/switches/{{ omada_switch.mac }}/ports/{{ item.port }}"
+                method: PATCH
+                headers: "{{ omada_hdr }}"
+                body_format: json
+                body: >-
+                  {{ {'profileId': _profile,
+                      'profileOverrideEnable': true,
+                      'profileVlanOverrideEnable': true,
+                      'nativeNetworkId': _native_id,
+                      'networkTagsSetting': 2 if item.tagged | length > 0 else 1,
+                      'tagNetworkIds': _tag_ids,
+                      'untagNetworkIds': [],
+                      'spanningTreeEnable': false,
+                      'loopbackDetectEnable': false} }}
+                validate_certs: "{{ site_verify_omada | default(false) }}"
+              loop: "{{ omada_ports_to_set | default([]) }}"
+              loop_control:
+                label: "{{ item.interface }}: native {{ item.native }}, tagged {{ item.tagged }}"
+              register: omada_port_set
+              failed_when: omada_port_set.json.errorCode | default(-1) != 0
+
+            - name: Re-read the port networks
+              # omada-api: documented getGridPortAndLagNetworksDetail spec 6.3.0.112
+              ansible.builtin.uri:
+                url: "{{ omada_site }}/switches/{{ omada_switch.mac }}/networks-detail?page=1&pageSize=100"
+                headers: "{{ omada_hdr }}"
+                validate_certs: "{{ site_verify_omada | default(false) }}"
+              register: omada_detail_after
+              failed_when: omada_detail_after.json.errorCode != 0
+              # The controller provisions in the background; give it a minute to
+              # report the ports it was just told to set.
+              until: >-
+                omada_detail_after.json.errorCode == 0 and
+                (omada_ports_wanted | map(attribute='port') | reject('in',
+                   omada_detail_after.json.result.data | map(attribute='portLagNetworkInfo')
+                   | map(attribute='nativePorts') | flatten | list) | list | length) == 0
+              retries: 6
+              delay: 10
+
+            - name: Verify every declared port against inventory
+              vars:
+                _nat: >-
+                  {{ omada_detail_after.json.result.data | selectattr('portLagNetworkInfo.nativePorts', 'defined')
+                     | selectattr('portLagNetworkInfo.nativePorts', 'contains', item.port)
+                     | map(attribute='vlan') | map('int') | list }}
+                _tag: >-
+                  {{ omada_detail_after.json.result.data | selectattr('portLagNetworkInfo.tagPorts', 'defined')
+                     | selectattr('portLagNetworkInfo.tagPorts', 'contains', item.port)
+                     | map(attribute='vlan') | map('int') | sort | list }}
+              ansible.builtin.assert:
+                that:
+                  - _nat == [item.native]
+                  - _tag == item.tagged
+                fail_msg: >-
+                  {{ item.interface }} is native {{ _nat }}, tagged {{ _tag }}; inventory says native
+                  {{ item.native }}, tagged {{ item.tagged }}.
+                quiet: true
+              loop: "{{ omada_ports_wanted }}"
+              loop_control:
+                label: "{{ item.interface }}"
+
+            - name: Every host that answered before must answer now
+              ansible.builtin.wait_for:
+                host: "{{ hostvars[item.item.host].env.interfaces.eth0.ip }}"
+                port: "{{ item.item.port }}"
+                timeout: 60
+              loop: >-
+                {{ omada_reach_before.results | default([]) | rejectattr('skipped', 'defined')
+                   | rejectattr('failed') | list }}
+              loop_control:
+                label: "{{ item.item.host }}:{{ item.item.port }}"
+
+            - name: Say who did not answer, before or after
+              ansible.builtin.debug:
+                msg: >-
+                  Not answering before the ports were set, so not held to it:
+                  {{ omada_reach_before.results | default([]) | rejectattr('skipped', 'defined')
+                     | selectattr('failed') | map(attribute='item.host') | list }}
+              when: >-
+                omada_reach_before.results | default([]) | rejectattr('skipped', 'defined')
+                | selectattr('failed') | list | length > 0
+
+# After an apply only: a plan run writes nothing. The controller's settings as
+# this run left them, staged for the make target to seal into the inventory
+# (make seal-backups after a raw run). A separate play, so it runs only when
+# the one above succeeded.
+- name: Back up the controller after an apply
+  hosts: network_controllers
+  gather_facts: false
+  tasks:
+    - name: Back up the controller
+      ansible.builtin.include_role:
+        name: omada_backup
+      when: omada_apply | default(false) | bool
+      tags: [always]
