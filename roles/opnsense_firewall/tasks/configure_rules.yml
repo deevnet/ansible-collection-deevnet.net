@@ -140,13 +140,20 @@
 #
 # DHCP's destination is `any`, not the interface address: DISCOVER is sent to
 # 255.255.255.255, which no interface-address rule would match.
+#
+# ICMP, when firewall_gateway_ping is on: a zone can ping its own gateway. Without
+# it the router answers ping on every address except the one on the asker's own
+# segment - from management, 10.20.10.1 answered and 10.20.99.1 did not, which
+# made a working router look down (CHG-0120, 2026-12-12). Any ICMP type, to the
+# interface address only; nothing beyond the gateway is opened.
 - name: Build gateway service rules for each zone
   ansible.builtin.set_fact:
-    desired_rules: "{{ desired_rules + [_dns_rule, _ntp_rule] + ([_dhcp_rule] if _dhcp else []) }}"
-    _seq: "{{ _seq | int + (firewall_sequence_step | int * (3 if _dhcp else 2)) }}"
+    desired_rules: "{{ desired_rules + [_dns_rule, _ntp_rule] + ([_dhcp_rule] if _dhcp else []) + ([_ping_rule] if _ping else []) }}"
+    _seq: "{{ _seq | int + (firewall_sequence_step | int * (2 + (1 if _dhcp else 0) + (1 if _ping else 0))) }}"
   vars:
     _iface: "{{ zone_to_interface[item.key].identifier | default('') }}"
     _dhcp: "{{ deevnet_vlans[item.key].dhcp_enabled | default(true) | bool }}"
+    _ping: "{{ firewall_gateway_ping | bool }}"
     _dns_rule:
       description: "{{ firewall_managed_prefix }} gateway services DNS {{ item.key }}"
       interface: "{{ _iface }}"
@@ -177,9 +184,19 @@
       destination_net: "any"
       destination_port: "67"
       sequence: "{{ _seq | int + (firewall_sequence_step | int * 2) }}"
+    _ping_rule:
+      description: "{{ firewall_managed_prefix }} gateway services ICMP {{ item.key }}"
+      interface: "{{ _iface }}"
+      direction: "in"
+      action: "pass"
+      protocol: "ICMP"
+      source_net: "any"
+      destination_net: "{{ _iface }}ip"
+      destination_port: ""
+      sequence: "{{ _seq | int + (firewall_sequence_step | int * (3 if _dhcp else 2)) }}"
   loop: "{{ zone_to_interface | dict2items }}"
   loop_control:
-    label: "gateway services: {{ item.key }}{{ ' (DNS+NTP+DHCP)' if _dhcp else ' (DNS+NTP)' }}"
+    label: "gateway services: {{ item.key }} (DNS+NTP{{ '+DHCP' if _dhcp else '' }}{{ '+ICMP' if _ping else '' }})"
   when:
     - _iface | length > 0
     - item.key in deevnet_vlans

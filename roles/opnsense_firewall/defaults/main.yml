@@ -28,6 +28,10 @@ firewall_sequence_start: 100
 firewall_sequence_step: 10
 
 # Expected from inventory
+# Let each zone ping its own gateway address (one ICMP rule per zone, beside the
+# DNS/NTP/DHCP gateway service rules). Off by default; a site turns it on.
+firewall_gateway_ping: false
+
 firewall_zone_policies: []
 firewall_internet_zones: []
 
