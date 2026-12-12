@@ -75,7 +75,7 @@
       tags: [access]
   tags: [access]
 
-- name: Configure management (hostname, default gateway, LLDP)
+- name: Configure management (hostname, default gateway, DNS server, LLDP)
   ansible.builtin.include_tasks:
     file: configure_management.yml
     # A dynamic include does not pass its tags to the tasks inside
