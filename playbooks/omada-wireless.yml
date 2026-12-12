@@ -62,7 +62,7 @@
     omada_url: "https://localhost:8043"
     omada_apply: false
     omada_adopt: false
-    omada_marked_version: "6.3.0.45"
+    omada_marked_version: "6.3.0.112"
     omada_ap_host: dv02wap001p01
     omada_adopt_timeout: 300                  # seconds to wait for the AP to connect
 
@@ -141,7 +141,7 @@
     # --- Preflight --------------------------------------------------------------
 
     - name: Read the controller identity
-      # omada-api: UNDOCUMENTED /api/info tested-on 6.3.0.45
+      # omada-api: UNDOCUMENTED /api/info tested-on 6.3.0.112
       # Unauthenticated; the only source of omadacId before a token exists.
       ansible.builtin.uri:
         url: "{{ omada_url }}/api/info"
@@ -157,7 +157,7 @@
       when: omada_info.json.result.controllerVer != omada_marked_version
 
     - name: Fetch the Open API spec the running controller publishes
-      # omada-api: documented springdoc /v3/api-docs spec 6.3.0.45
+      # omada-api: documented springdoc /v3/api-docs spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_url }}/v3/api-docs/00%20All"
         validate_certs: "{{ site_verify_omada | default(false) }}"
@@ -269,7 +269,7 @@
         quiet: true
 
     - name: Get an access token with the client credentials
-      # omada-api: documented authorize/token (TP-Link Open API guide; not in the served spec) spec 6.3.0.45
+      # omada-api: documented authorize/token (TP-Link Open API guide; not in the served spec) spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_url }}/openapi/authorize/token?grant_type=client_credentials"
         method: POST
@@ -291,7 +291,7 @@
       no_log: true
 
     - name: List sites
-      # omada-api: documented getSiteList spec 6.3.0.45
+      # omada-api: documented getSiteList spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_api }}/sites?page=1&pageSize=100"
         headers: "{{ omada_hdr }}"
@@ -304,7 +304,7 @@
         omada_site: "{{ omada_api }}/sites/{{ omada_sites.json.result.data[0].siteId }}"
 
     - name: Read networks, WLAN groups and devices
-      # omada-api: documented getLanNetworkList, getWlanGroupList, getSiteDeviceList spec 6.3.0.45
+      # omada-api: documented getLanNetworkList, getWlanGroupList, getSiteDeviceList spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_site }}/{{ item }}"
         headers: "{{ omada_hdr }}"
@@ -323,7 +323,7 @@
         omada_devices: "{{ omada_read.results[2].json.result.data }}"
 
     - name: Read the SSIDs in that group
-      # omada-api: documented getSsidList spec 6.3.0.45
+      # omada-api: documented getSsidList spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_site }}/wireless-network/wlans/{{ omada_wlan.wlanId | default(omada_wlan.id) }}/ssids?page=1&pageSize=100"
         headers: "{{ omada_hdr }}"
@@ -332,7 +332,7 @@
       failed_when: omada_ssids_read.json.errorCode != 0
 
     - name: Read the PPSK profiles
-      # omada-api: documented getPPSKProfiles spec 6.3.0.45
+      # omada-api: documented getPPSKProfiles spec 6.3.0.112
       # Read unconditionally, even at a site with no ppsk segment, so the report
       # can still name a profile the controller holds that inventory does not.
       # This is the BRIEF list - id, profileName and the SSIDs bound to it. The
@@ -396,7 +396,7 @@
     # deevnet_wifi_psk is an assertion nothing checks - which is how it sat
     # until CHG-0007 phase 3 happened to compare one by hand.
     - name: Read each declared shared-key SSID in full, for its key
-      # omada-api: documented getSsid spec 6.3.0.45
+      # omada-api: documented getSsid spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_site }}/wireless-network/wlans/{{ omada_wlan.wlanId | default(omada_wlan.id) }}/ssids/{{ item.ssidId | default(item.id) }}"
         headers: "{{ omada_hdr }}"
@@ -436,7 +436,7 @@
     # spoofing, which is why every service on such a segment must be TLS.
 
     - name: Read the IP groups and EAP ACLs
-      # omada-api: documented getGroupProfiles, getEapAclList spec 6.3.0.45
+      # omada-api: documented getGroupProfiles, getEapAclList spec 6.3.0.112
       ansible.builtin.uri:
         url: "{{ omada_site }}/{{ item }}"
         headers: "{{ omada_hdr }}"
@@ -508,7 +508,7 @@
         # only starts to matter when one profile carries keys for more than one
         # VLAN, which DVNTM-IOT does not.
         - name: Create the missing networks
-          # omada-api: documented createLanNetwork spec 6.3.0.45
+          # omada-api: documented createLanNetwork spec 6.3.0.112
           ansible.builtin.uri:
             url: "{{ omada_site }}/lan-networks"
             method: POST
@@ -523,7 +523,7 @@
           failed_when: omada_net_created.json.errorCode | default(-1) != 0
 
         - name: Re-read the networks, to resolve each segment's network id
-          # omada-api: documented getLanNetworkList spec 6.3.0.45
+          # omada-api: documented getLanNetworkList spec 6.3.0.112
           ansible.builtin.uri:
             url: "{{ omada_site }}/lan-networks?page=1&pageSize=100"
             headers: "{{ omada_hdr }}"
@@ -553,7 +553,7 @@
         # CHG-0029 is the first fresh profile built this way. The name must stay
         # the API's placeholderName, or the API will not recognize and clear it.
         - name: Create the missing PPSK profiles, each holding the placeholder key
-          # omada-api: documented createPPSKProfile spec 6.3.0.45
+          # omada-api: documented createPPSKProfile spec 6.3.0.112
           vars:
             _seed: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
           ansible.builtin.uri:
@@ -576,7 +576,7 @@
           no_log: true
 
         - name: Re-read the PPSK profiles, to resolve each segment's profile id
-          # omada-api: documented getPPSKProfiles spec 6.3.0.45
+          # omada-api: documented getPPSKProfiles spec 6.3.0.112
           ansible.builtin.uri:
             url: "{{ omada_site }}/ppsk-profiles"
             headers: "{{ omada_hdr }}"
@@ -602,7 +602,7 @@
         # security and vlanEnable, and anything omitted is reset rather than
         # left alone.
         - name: Rewrite a shared key that no longer matches inventory
-          # omada-api: documented updateSsidBasicConfig spec 6.3.0.45
+          # omada-api: documented updateSsidBasicConfig spec 6.3.0.112
           vars:
             _cur: "{{ item.json.result }}"
             _seg: >-
@@ -654,7 +654,7 @@
         # CHG-0029: an SSID whose security model changed is deleted and then
         # created like a missing one, bound to its (already seeded) profile.
         - name: Delete the SSIDs named for recreation that differ from inventory
-          # omada-api: documented deleteSsid spec 6.3.0.45
+          # omada-api: documented deleteSsid spec 6.3.0.112
           vars:
             _differ: "{{ omada_ssids_differ | default([]) | map('regex_replace', ' is VLAN.*$', '') | list }}"
           ansible.builtin.uri:
@@ -680,7 +680,7 @@
                    | map(attribute='item.name') | list) | list) }}
 
         - name: Create the missing SSIDs, each tagged to its segment's network
-          # omada-api: documented createSsid spec 6.3.0.45
+          # omada-api: documented createSsid spec 6.3.0.112
           vars:
             _net: >-
               {{ omada_networks_now.json.result.data | selectattr('vlan', 'defined')
@@ -750,7 +750,7 @@
             label: "{{ item.value.wifi_ssid }}"
 
         - name: Create the missing isolation IP groups
-          # omada-api: documented createGroupProfile spec 6.3.0.45
+          # omada-api: documented createGroupProfile spec 6.3.0.112
           vars:
             _gw: "{{ item.0.value.gateway }}"
             _net: "{{ item.0.value.subnet }}"
@@ -778,7 +778,7 @@
             - omada_group_created.json.errorCode | default(-1) != 0
 
         - name: Re-read the IP groups and the SSIDs, to resolve their ids
-          # omada-api: documented getGroupProfiles, getSsidList spec 6.3.0.45
+          # omada-api: documented getGroupProfiles, getSsidList spec 6.3.0.112
           ansible.builtin.uri:
             url: "{{ omada_site }}/{{ item }}"
             headers: "{{ omada_hdr }}"
@@ -792,7 +792,7 @@
 
         # In this order - allow, then drop - so the allow is evaluated first.
         - name: Create the missing isolation ACLs
-          # omada-api: documented createEapAcl spec 6.3.0.45
+          # omada-api: documented createEapAcl spec 6.3.0.112
           vars:
             _groups: "{{ omada_acl_ids.results[0].json.result.data | default(omada_acl_ids.results[0].json.result) }}"
             _ssids: "{{ omada_acl_ids.results[1].json.result.data }}"
@@ -829,7 +829,7 @@
             - omada_ap_device.status | default(-1) == 2
           block:
             - name: Start adopting the AP with its standalone credentials
-              # omada-api: documented adoptDevice spec 6.3.0.45
+              # omada-api: documented adoptDevice spec 6.3.0.112
               ansible.builtin.uri:
                 url: "{{ omada_site }}/devices/{{ omada_ap.mac }}/start-adopt"
                 method: POST
@@ -844,7 +844,7 @@
               no_log: true
 
             - name: Wait for the AP to connect
-              # omada-api: documented getSiteDeviceList spec 6.3.0.45
+              # omada-api: documented getSiteDeviceList spec 6.3.0.112
               ansible.builtin.uri:
                 url: "{{ omada_site }}/devices?page=1&pageSize=100"
                 headers: "{{ omada_hdr }}"
@@ -864,7 +864,7 @@
           when: omada_ap_device.status | default(-1) == 1
           block:
             - name: Name the AP after its inventory host
-              # omada-api: documented modifyGeneralConfig_2 spec 6.3.0.45
+              # omada-api: documented modifyGeneralConfig_2 spec 6.3.0.112
               ansible.builtin.uri:
                 url: "{{ omada_site }}/aps/{{ omada_ap.mac }}/general-config"
                 method: PATCH
@@ -876,7 +876,7 @@
               failed_when: omada_ap_named.json.errorCode | default(-1) != 0
 
             - name: Give the AP its inventory address, statically
-              # omada-api: documented modifyIpSettingConfig spec 6.3.0.45
+              # omada-api: documented modifyIpSettingConfig spec 6.3.0.112
               ansible.builtin.uri:
                 url: "{{ omada_site }}/aps/{{ omada_ap.mac }}/ip-setting"
                 method: PATCH
@@ -911,7 +911,7 @@
         # Every client on the AP drops for a moment: a run that changed
         # nothing never does this.
         - name: Force-provision the AP when this run changed what it serves
-          # omada-api: documented forceProvisionDevice spec 6.3.0.45
+          # omada-api: documented forceProvisionDevice spec 6.3.0.112
           vars:
             _made: >-
               {{ (omada_ssid_created.results | default([]) | rejectattr('skipped', 'defined') | list | length)
@@ -930,7 +930,7 @@
             - omada_ap_device.status | default(-1) == 1
 
         - name: Verify every declared SSID is now on the controller
-          # omada-api: documented getSsidList spec 6.3.0.45
+          # omada-api: documented getSsidList spec 6.3.0.112
           ansible.builtin.uri:
             url: "{{ omada_site }}/wireless-network/wlans/{{ omada_wlan.wlanId | default(omada_wlan.id) }}/ssids?page=1&pageSize=100"
             headers: "{{ omada_hdr }}"
