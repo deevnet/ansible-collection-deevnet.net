@@ -1,6 +1,7 @@
 .PHONY: help default deps deps-force build check install-dev install-user rebuild publish \
         dns dhcp switch opnsense proxmox-net wireless \
         backup-router backup-wireless seal-backups \
+        router-spare-config router-spare-wipe \
         preflight postcheck \
         migration-opnsense-vlans migration-switch-vlans migration-switch-trunk \
         migration-opnsense-assign migration-opnsense-temp-fw \
@@ -39,6 +40,14 @@ SEAL_BACKUPS    = python3 -I scripts/seal-backups.py \
 # Run a play, then seal what it staged whether or not it succeeded, keeping the
 # play's exit status.
 SEAL_AFTER      = rc=$$?; $(SEAL_BACKUPS) || rc=$$((rc ? rc : 1)); exit $$rc
+
+# ---------- Spare core router ----------
+# router-spare-config writes the router's vaulted config.xml to a USB stick, its
+# ports renamed for the new box, for the OPNsense installer's configuration
+# importer. HOST is the router whose backup is used; IFMAP renames its ports.
+HOST  ?= dv02cor002p01
+IFMAP ?= re0=igc0 re1=igc1
+DEV   ?=
 
 # Extra ansible-playbook arguments, passed through by the migration targets that
 # support it. Used to turn on a role's apply switch for one run without putting
@@ -98,6 +107,14 @@ help:
 "  backup-wireless" \
 "      Back up the Omada controller's settings into the inventory, vault-encrypted. Commit the" \
 "      file it names through a pull request." \
+"" \
+"  router-spare-config DEV=/dev/sdX [IFMAP='re0=igc0 re1=igc1'] [HOST=dv02cor002p01]" \
+"      Write the router's vaulted config.xml, from the inventory's origin/main, to a USB stick for" \
+"      the OPNsense installer's configuration importer, its ports renamed per IFMAP. Erases the" \
+"      stick (asks to confirm). The plaintext goes only to the stick: wipe it after the import." \
+"" \
+"  router-spare-wipe DEV=/dev/sdX" \
+"      Zero a stick router-spare-config wrote, once the router has imported it" \
 "" \
 "  seal-backups" \
 "      Encrypt backups staged by a raw ansible-playbook run or an interrupted one, and delete" \
@@ -226,6 +243,16 @@ backup-wireless: deps install-dev
 
 seal-backups:
 	@$(SEAL_BACKUPS)
+
+router-spare-config:
+	@test -n "$(DEV)" || { echo "Give the USB stick: make router-spare-config DEV=/dev/sdX"; exit 2; }
+	@python3 -I scripts/router-spare-config.py --device "$(DEV)" \
+	  --inventory "$(INVENTORY_REPO)" --site "$(SITE)" --host "$(HOST)" \
+	  $(foreach m,$(IFMAP),--map $(m))
+
+router-spare-wipe:
+	@test -n "$(DEV)" || { echo "Give the USB stick: make router-spare-wipe DEV=/dev/sdX"; exit 2; }
+	@python3 -I scripts/router-spare-config.py --device "$(DEV)" --wipe
 
 # Holding a segment out of a run (omada_segment_skip) stays a raw ansible-playbook
 # invocation - see the playbook header. It is exceptional, and its JSON quoting
