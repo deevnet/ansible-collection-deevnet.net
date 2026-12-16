@@ -40,13 +40,15 @@ switch_dns_server: null
 # Time (CHG-0123), declared per switch in host_vars; left unset, the role does
 # not touch it. The switch takes two NTP servers and polls every
 # switch_ntp_interval hours; with one time source on site (the gateway) both are
-# the same address. The zone is a fixed UTC offset in the switch's own format
-# (UTC-05:00); DST is left off, so logs read in plain UTC when the zone is
-# UTC+00:00. Out of the box the switch is UTC+08:00 with TP-Link's own servers.
+# the same address (the switch accepts it twice). The zone is in the switch's own
+# format: a fixed offset such as UTC-05:00, or plain UTC for zero offset - it
+# rejects UTC+00:00 as input though `show system-time` prints it that way. DST
+# is left off, so with UTC logs read in plain UTC. Out of the box the switch is
+# UTC+08:00 with TP-Link's own servers.
 switch_ntp_server: null
 switch_ntp_backup_server: "{{ switch_ntp_server }}"
 switch_ntp_interval: 12
-switch_time_zone: "UTC+00:00"
+switch_time_zone: "UTC"
 
 # Native VLAN for trunk ports (blackhole — unrouted, drops untagged frames)
 switch_trunk_native_vlan: 999
