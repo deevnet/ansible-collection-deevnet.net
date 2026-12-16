@@ -9,7 +9,9 @@
 # put back by the next run.
 #
 # Converged fields: pools, description, option_data.routers,
-# option_data.domain_name_servers, option_data.domain_name, next_server on
+# option_data.domain_name_servers, option_data.ntp_servers (option 42, the
+# gateway: the core router is the site's time source, CHG-0123),
+# option_data.domain_name, next_server on
 # the subnet that holds the pxe host, and option_data.classless_static_route
 # (option 121) on a VLAN that declares dhcp_classless_routes: a list of
 # prefixes, each sent via the VLAN's gateway. A VLAN that declares none is not
@@ -107,6 +109,7 @@
             'option_data': {
               'routers': v.gateway,
               'domain_name_servers': v.gateway,
+              'ntp_servers': v.gateway,
               'domain_name': deevnet_root_domain | default('deevnet.net'),
             },
           } -%}
