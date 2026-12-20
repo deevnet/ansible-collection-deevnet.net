@@ -23,7 +23,10 @@
   vars:
     _env_interfaces: "{{ hostvars[item]['env']['interfaces'] | dict2items }}"
     _infra_interfaces: "{{ hostvars[item]['infrastructure']['interfaces'] }}"
-    _host_wol_entries: >-
+    # Rendered as text, then parsed: ansible-core 2.19 and later no longer turn
+    # a templated string into a list by themselves.
+    _host_wol_entries: "{{ _host_wol_text | from_yaml }}"
+    _host_wol_text: >-
       [
       {% for iface in _env_interfaces
          | selectattr('value.wol', 'defined')
