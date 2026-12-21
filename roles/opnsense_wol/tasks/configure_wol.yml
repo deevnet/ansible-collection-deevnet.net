@@ -4,7 +4,8 @@
 # Idempotent:
 #   1. Fetch current WoL entries
 #   2. Add missing entries
-#   3. Skip entries that already exist (matched by MAC)
+#   3. Update existing entries (matched by MAC) whose description or
+#      interface differs from inventory
 
 # Step 1: Get current WoL entries
 - name: Get current WoL entries from OPNsense
@@ -92,6 +93,43 @@
   vars:
     _host_ip: "{{ hostvars[item.hostname]['env']['interfaces'][item.interface_key].ip | default('') }}"
     _host_subnet: "{{ _host_ip | regex_replace('[.][0-9]+$', '.0') if _host_ip not in ['dhcp', 'null', ''] else '' }}"
+  delegate_to: localhost
+
+# Step 4: Bring existing entries for inventory MACs in line: same description
+# and interface as a new entry would get. Entries for MACs not in inventory
+# are left alone.
+- name: Update WoL entry for {{ item.description }}
+  ansible.builtin.uri:
+    url: "{{ opnsense_api_url }}/wol/wol/setHost/{{ _row.uuid }}"
+    method: POST
+    user: "{{ opnsense_api_key }}"
+    password: "{{ opnsense_api_secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_validate_certs }}"
+    body_format: json
+    body:
+      host:
+        interface: "{{ _want_interface }}"
+        mac: "{{ item.mac | lower }}"
+        descr: "{{ item.description }}"
+    return_content: true
+    status_code: [200]
+  register: _wol_set
+  changed_when: true
+  failed_when: _wol_set.status != 200 or (_wol_set.json.result | default('')) != 'saved'
+  loop: "{{ wol_hosts }}"
+  loop_control:
+    label: "{{ item.description }}"
+  when:
+    - _row | length > 0
+    - _row.descr != item.description or _row.interface != _want_interface
+  vars:
+    _row: >-
+      {{ _wol_current.json.rows | default([])
+         | selectattr('mac', 'match', '(?i)^' ~ item.mac ~ '$') | first | default({}) }}
+    _host_ip: "{{ hostvars[item.hostname]['env']['interfaces'][item.interface_key].ip | default('') }}"
+    _host_subnet: "{{ _host_ip | regex_replace('[.][0-9]+$', '.0') if _host_ip not in ['dhcp', 'null', ''] else '' }}"
+    _want_interface: "{{ _opn_iface_by_subnet[_host_subnet] | default(_row.interface | default('lan')) }}"
   delegate_to: localhost
 
 - name: Display WoL configuration summary
