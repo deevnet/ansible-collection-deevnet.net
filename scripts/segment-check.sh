@@ -44,9 +44,9 @@ set -u
 # the dependable check on the IoT side.
 BUILDER=10.20.99.95        # dv00bld001p01, management
 ROUTER_MGMT=10.20.99.1     # dv02cor002p01 on management
-# Any hypervisor on management serves; override while dv02hyp001p01 is down,
-# e.g. HYPERVISOR=10.20.99.23 bash segment-check.sh <SSID>.
-HYPERVISOR=${HYPERVISOR:-10.20.99.21}   # dv02hyp001p01, management
+# Any hypervisor on management serves; override while dv02hyp003p01 is down,
+# e.g. HYPERVISOR=10.20.99.24 bash segment-check.sh <SSID>.
+HYPERVISOR=${HYPERVISOR:-10.20.99.23}   # dv02hyp003p01, management
 PRV=10.20.25.20            # dv02prv001v01, platform: API and tfstate on :443 (legacy :8080, :9000)
 MSG=10.20.35.20            # dv02msg001v01, iot_backend: broker :8883
 OBS=10.20.25.22            # dv02obs001v01, platform: Grafana, logs, downloads on :443 (legacy :3000, :8427, :8443)
