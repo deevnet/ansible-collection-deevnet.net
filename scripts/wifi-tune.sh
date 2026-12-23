@@ -15,7 +15,7 @@
 #   2g-ch6|{"radio_2g": {"channel": "6", "channelWidth": "2"}}
 # A trial's settings stay in place for the next trial unless it sets them again.
 #
-# Needs the inventory vault decrypted (cd ansible-inventory-deevnet && make unvault).
+# Needs the inventory vault decrypted (cd ansible-inventory-deevnet.mobile && make unvault).
 #
 # Usage:
 #   scripts/wifi-tune.sh [-r repeats] [-k] trials.txt
