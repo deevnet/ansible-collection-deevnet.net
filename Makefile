@@ -24,7 +24,7 @@ MIGRATION_TS      = $(shell date +%Y%m%d-%H%M%S)
 # Inventory promotion (Step 11) is done, so dvntm carries the target IPs and the
 # staging directory it was promoted from no longer exists. Override only to point
 # at some other inventory.
-MIGRATION_INV     ?= ../ansible-inventory-deevnet/mobile
+MIGRATION_INV     ?= ../ansible-inventory-deevnet.mobile/mobile
 
 # ---------- Device backups ----------
 # The opnsense_backup and omada_backup roles stage each device's backup, in
@@ -32,7 +32,7 @@ MIGRATION_INV     ?= ../ansible-inventory-deevnet/mobile
 # seals them into the inventory repository under backups/$(SITE)/<host>/ and
 # deletes the plaintext. A backup unchanged since the one committed is not rewritten.
 BACKUP_STAGE   ?= $(HOME)/.cache/deevnet/backup-stage
-INVENTORY_REPO ?= ../ansible-inventory-deevnet
+INVENTORY_REPO ?= ../ansible-inventory-deevnet.mobile
 SITE           ?= mobile
 STAGE_ARG       = -e opnsense_backup_stage_dir="$(BACKUP_STAGE)" -e omada_backup_stage_dir="$(BACKUP_STAGE)"
 SEAL_BACKUPS    = python3 -I scripts/seal-backups.py \
@@ -92,10 +92,10 @@ help:
 "      deps + install-dev" \
 "" \
 "  dns" \
-"      Configure OPNsense DNS, then back up the router (decrypt inventory vault files first: cd ansible-inventory-deevnet && make unvault)" \
+"      Configure OPNsense DNS, then back up the router (decrypt inventory vault files first: cd ansible-inventory-deevnet.mobile && make unvault)" \
 "" \
 "  dhcp" \
-"      Configure OPNsense DHCP static reservations, then back up the router (decrypt inventory vault files first: cd ansible-inventory-deevnet && make unvault)" \
+"      Configure OPNsense DHCP static reservations, then back up the router (decrypt inventory vault files first: cd ansible-inventory-deevnet.mobile && make unvault)" \
 "" \
 "  opnsense" \
 "      Configure the OPNsense core router (full stack), then back up the router" \

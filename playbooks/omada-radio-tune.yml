@@ -129,7 +129,7 @@
           - vault_omada_openapi_client_secret is defined
         fail_msg: >-
           No Open API client in the vault. Decrypt the inventory vault files first
-          (cd ansible-inventory-deevnet && make unvault).
+          (cd ansible-inventory-deevnet.mobile && make unvault).
         quiet: true
 
     - name: Get an access token with the client credentials
